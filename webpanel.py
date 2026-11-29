@@ -1369,9 +1369,13 @@ def _valid_role(value):
 @require_auth
 async def users_page(request):
     search = request.query.get("q", "").strip() or None
+    role = (request.query.get("role", "") or "").strip().lower()
+    role = role if role in ROLE_LABELS else ""
     page = _page_arg(request)
-    total = await db.count_users(search)
-    users = await db.list_users(search=search, limit=PER_PAGE, offset=(page - 1) * PER_PAGE)
+    total = await db.count_users(search, role=role or None)
+    users = await db.list_users(search=search, limit=PER_PAGE, offset=(page - 1) * PER_PAGE,
+                                role=role or None)
+    role_counts = await db.count_users_by_role()
     rows = ""
     for u in users:
         rows += (
@@ -1383,16 +1387,44 @@ async def users_page(request):
             f"<a href='/users/edit?id={e(u['user_id'])}'><button class='btn-ghost btn-sm' title='ویرایش'>{_use('edit')}</button></a>"
             f"</div></td></tr>"
         )
-    extra = f"&q={quote(search)}" if search else ""
+    extra = ""
+    if role:
+        extra += f"&role={quote(role)}"
+    if search:
+        extra += f"&q={quote(search)}"
+
+    def role_tab(key, label, count):
+        qs = []
+        if key:
+            qs.append(f"role={quote(key)}")
+        if search:
+            qs.append(f"q={quote(search)}")
+        href = "/users" + (("?" + "&".join(qs)) if qs else "")
+        cls = "btn-sm" if key == role else "btn-ghost btn-sm"
+        return (f"<a href='{e(href)}'><button class='{cls}'>{e(label)}"
+                f" <span style='opacity:.65'>({num(count)})</span></button></a>")
+
+    tabs = (
+        role_tab("", "همه", sum(role_counts.values()))
+        + role_tab(pricing.NORMAL, "عادی", role_counts.get(pricing.NORMAL, 0))
+        + role_tab(pricing.VIP, "VIP", role_counts.get(pricing.VIP, 0))
+        + role_tab(pricing.RESELLER, "نماینده", role_counts.get(pricing.RESELLER, 0))
+    )
+    subtitle = "جستجو، مشاهده و مدیریت کاربران"
+    if role:
+        subtitle = f"{ROLE_LABELS.get(role, role)} — {num(total)} کاربر"
+
     table = (f"<table data-enhance><thead><tr><th>آیدی</th><th>نام</th><th>موجودی (تومان)</th><th>نقش</th>"
              f"<th class='col-actions'>عملیات</th></tr></thead><tbody>{rows}</tbody></table>"
              if rows else _empty('کاربری پیدا نشد', 'با افزودن کاربر شروع کنید یا عبارت جستجو را تغییر دهید.', 'users'))
     body = (
-        _page_head('کاربران', 'جستجو، مشاهده و مدیریت کاربران',
+        _page_head('کاربران', subtitle,
                    actions=f"<a href='/users/edit'><button>{_use('plus')} افزودن کاربر</button></a>",
                    crumbs=[('خانه', '/'), ('کاربران', None)]),
-        f"<div class='tbl-card'><div class='tbl-toolbar'>"
+        f"<div class='tbl-card'><div class='tbl-toolbar' style='flex-wrap:wrap'>"
+        f"<div class='actions' style='align-items:center'>{tabs}</div>"
         f"<form class='inline' method='get' action='/users' style='flex:1 1 320px;position:relative'>"
+        f"<input type='hidden' name='role' value='{e(role)}'>"
         f"<input name='q' placeholder='جستجوی آیدی عددی یا نام…' value='{e(search or "")}' style='width:100%;padding-right:34px'>"
         f"<span style='position:absolute;right:10px;top:50%;transform:translateY(-50%);color:var(--muted)'>{_use('search')}</span>"
         f"</form></div><div class='tbl-scroll'>{table}</div>{_pager_html('/users', page, total, extra)}</div>"

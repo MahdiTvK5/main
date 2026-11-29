@@ -509,23 +509,30 @@ async def credit_balance(user_id, amount, kind='شارژ حساب', description=
         return nb
 
 
-async def list_users(search=None, limit=100, offset=0):
-    async with db_pool.acquire() as conn:
-        if search:
-            like = f"%{search}%"
-            return await conn.fetch(
-                "SELECT user_id, balance, nickname, role FROM users WHERE CAST(user_id AS TEXT) LIKE $1 OR nickname ILIKE $1 ORDER BY user_id DESC LIMIT $2 OFFSET $3",
-                like, limit, offset,
-            )
-        return await conn.fetch("SELECT user_id, balance, nickname, role FROM users ORDER BY user_id DESC LIMIT $1 OFFSET $2", limit, offset)
+def _users_where(search=None, role=None):
+    """شرط‌های مشترک فهرست کاربران: جستجو و نقش (COALESCE تا کاربران بدون نقش هم عادی حساب شوند)."""
+    conds, args = [], []
+    if role:
+        args.append(role)
+        conds.append(f"COALESCE(role, 'normal') = ${len(args)}")
+    if search:
+        args.append(f"%{search}%")
+        conds.append(f"(CAST(user_id AS TEXT) LIKE ${len(args)} OR COALESCE(nickname, '') ILIKE ${len(args)})")
+    return (" WHERE " + " AND ".join(conds)) if conds else "", args
 
 
-async def count_users(search=None):
+async def list_users(search=None, limit=100, offset=0, role=None):
+    where, args = _users_where(search, role)
+    sql = (f"SELECT user_id, balance, nickname, role FROM users{where} "
+           f"ORDER BY user_id DESC LIMIT ${len(args) + 1} OFFSET ${len(args) + 2}")
     async with db_pool.acquire() as conn:
-        if search:
-            like = f"%{search}%"
-            return int(await conn.fetchval("SELECT COUNT(*) FROM users WHERE CAST(user_id AS TEXT) LIKE $1 OR nickname ILIKE $1", like) or 0)
-        return int(await conn.fetchval("SELECT COUNT(*) FROM users") or 0)
+        return await conn.fetch(sql, *args, limit, offset)
+
+
+async def count_users(search=None, role=None):
+    where, args = _users_where(search, role)
+    async with db_pool.acquire() as conn:
+        return int(await conn.fetchval(f"SELECT COUNT(*) FROM users{where}", *args) or 0)
 
 
 async def list_recent_orders(limit=50, search=None, offset=0):
